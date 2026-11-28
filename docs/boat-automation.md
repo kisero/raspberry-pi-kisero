@@ -28,8 +28,21 @@ The Pi can fetch the Memory page directly at `http://10.42.0.149:1458/`.
 The firmware sends binary records encoded in the page. The Pi decodes
 those records to CSV with UTC timestamps.
 
-A timer retries completed outings until it can match the gateway data to
-the USB GPS boundaries. If a download has missing blocks, the collector
+A persistent systemd timer checks the Memory log on every three-minute
+wall-clock boundary. It also runs one minute after boot. The check discovers
+completed outings in the last seven days even if the USB GPS tracker has no
+queued departure, then retries pending uploads. View it with
+`systemctl list-timers kisero-yacht.timer` and inspect each run with
+`journalctl -u kisero-yacht.service`.
+
+When the source has positions but no SOG field, the importer calculates speed
+from adjacent GPS fixes at most three minutes apart. The private CSV labels
+these values as `SOG Source=GPS positions` and retains the original binary
+records. Missing wind measurements remain empty. To close the final recorded
+segment after the instruments have switched off, the importer requires a fresh
+Moored report from the Pi and at least ten minutes since the last recorded fix.
+
+The importer matches explicitly queued USB GPS outings to their recorded boundaries. If a download has missing blocks, the collector
 takes a second snapshot and merges the available records. A valid export
 is queued before AWS is contacted. Leave the gateway powered long enough
 after arrival for the stop confirmation and import, or let the timer

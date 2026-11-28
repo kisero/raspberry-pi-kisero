@@ -43,7 +43,7 @@ credentials and SIM identifiers redacted.
 | Unit | Job |
 | --- | --- |
 | `kisero-boat.service` | Reads USB GPS continuously, attempts to send a fresh fix every 15 seconds, and saves voyage boundaries in SQLite. |
-| `kisero-yacht.timer` | Checks for completed voyages about every three minutes after the previous run. Downloads the Memory log, queues the export locally, and publishes the track after verification. |
+| `kisero-yacht.timer` | Checks recorded voyages every three minutes, including missed USB GPS departures. Queues completed exports locally and publishes verified tracks. |
 | `kisero-sensor.timer` | Samples cabin temperature and humidity every five minutes and retries queued uploads. |
 | `kisero-alarm.service` | Monitors motion, operates the buzzer locally, reads alarm controls, and sends Pi contact updates about every 30 seconds while online. |
 

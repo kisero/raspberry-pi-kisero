@@ -29,7 +29,7 @@ MEMORY_START = re.compile(rb"<div\b[^>]*\bid=['\"]D['\"][^>]*>", re.I)
 MEMORY_END = re.compile(rb"</div>.*?</html\s*>", re.I | re.S)
 CHANNELS = ("COG", "TWS", "AWS", "TWA", "AWA", "TWD", "Depth", "Heading", "Rudder",
             "STW", "Water Temperature")
-CSV_FIELDS = ("Time", "Latitude", "Longitude", "SOG", *CHANNELS, "Memory Record")
+CSV_FIELDS = ("Time", "Latitude", "Longitude", "SOG", "SOG Source", *CHANNELS, "Memory Record")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -114,7 +114,25 @@ def parse_memory(html, allow_partial=False):
             points.append(point)
     if not points:
         raise ValueError("Memory contains no records")
-    return sorted(points, key=lambda point: point["_time"])
+    return derive_missing_speeds(sorted(points, key=lambda point: point["_time"]))
+
+
+def derive_missing_speeds(points):
+    result = [dict(point) for point in points]
+    for index, point in enumerate(result):
+        if "_sog" in point or not all(key in point for key in ("_latitude", "_longitude")):
+            continue
+        neighbors = points[max(0,index-1):index] + points[index+1:index+2]
+        for neighbor in neighbors:
+            elapsed = abs((point["_time"] - neighbor["_time"]).total_seconds())
+            if not 0 < elapsed <= 180 or "_latitude" not in neighbor or "_longitude" not in neighbor:
+                continue
+            speed = distance_nm(point, neighbor) * 3600 / elapsed
+            if speed <= 80:
+                point["_sog"] = speed
+                point["SOG Source"] = "GPS positions"
+                break
+    return result
 
 
 def merge_memory(*snapshots):
@@ -127,7 +145,7 @@ def csv_bytes(points):
     writer = csv.DictWriter(stream, CSV_FIELDS, delimiter=";")
     writer.writeheader()
     for point in points:
-        row = {name: point[name] for name in (*CHANNELS, "Memory Record") if name in point}
+        row = {name: point[name] for name in (*CHANNELS, "Memory Record", "SOG Source") if name in point}
         row["Time"] = point["_time"].strftime("%d/%m/%Y, %H:%M:%S")
         for key in ("Latitude", "Longitude", "SOG"):
             row[key] = point.get("_" + key.lower(), "")
@@ -157,7 +175,7 @@ def select_outing(points, start, end, interval, zone=timezone.utc):
     return [unique[stamp] for stamp in times]
 
 
-def historical_outings(points):
+def historical_outings(points, finished_before=None):
     outings = []
     candidate = []
     trip = []
@@ -196,6 +214,8 @@ def historical_outings(points):
             trip.append(point)
             stopped = None
         previous = stamp
+    if previous is not None and finished_before is not None and seconds(previous) <= finished_before - STOP_DWELL:
+        finish()
     return outings
 
 
@@ -277,14 +297,56 @@ def has_download_gap(points, start, end, interval):
     return any(b - a > 4 * interval for a, b in zip(stamps, stamps[1:]))
 
 
+def queue_recorded_outings(db, points, now, confirmed_moored=False):
+    """Recover finished outings even when the USB tracker missed departure."""
+    cutoff = now - 7 * 86400
+    recent = [p for p in gps_points(points) if cutoff <= seconds(p["_time"]) <= now]
+    for group in historical_outings(recent, finished_before=now if confirmed_moored else None):
+        start, end = (seconds(point["_time"]) for point in (group[0], group[-1]))
+        if end > now - STOP_DWELL:
+            continue
+        with db:
+            active = db.execute("SELECT started FROM tracker WHERE id=1").fetchone()
+            if active and end >= active[0]:
+                continue
+            overlap = db.execute(
+                "SELECT 1 FROM trips WHERE started<=? AND ended>=? LIMIT 1",
+                (end, start)).fetchone()
+            if overlap:
+                continue
+            db.execute("INSERT INTO trips(started,ended,csv) VALUES (?,?,?)",
+                       (start, end, csv_bytes(group)))
+        LOG.info("Recovered completed outing from Memory: %s through %s UTC",
+                 group[0]["_time"], group[-1]["_time"])
+
+
 def collect(url, interval):
     db = connect(os.getenv("KISERO_BOAT_DB", "/var/lib/kisero/boat.sqlite3"))
-    pending = db.execute("SELECT started,ended,csv FROM trips WHERE sent=0 AND ended<=? ORDER BY started",
-                         (int(time.time()) - interval,)).fetchall()
-    windows = None
+    now = int(time.time())
     points = None
-    reread = False
     incomplete = False
+    try:
+        page = download(url)
+        points = parse_memory(page, allow_partial=True)
+        incomplete = MEMORY_END.search(page) is None
+        confirmed_moored = False
+        try:
+            api = os.environ["KISERO_API_URL"].rstrip("/")
+            with urlopen(api + "/v1/alarm/boat", timeout=8) as response:
+                boat = json.load(response)
+            confirmed_moored = boat.get("state") == "moored" and boat.get("observedAt", 0) >= now - 120
+        except Exception:
+            LOG.info("Current mooring confirmation unavailable; leaving the final open segment pending")
+        queue_recorded_outings(db, points, now, confirmed_moored)
+        LOG.info("Checked Memory: %s records; USB departure tracking is also active", len(points))
+    except Exception as error:
+        LOG.warning("Memory check failed; cached outings will still upload (%s: %s)",
+                    type(error).__name__, error)
+    pending = db.execute("SELECT started,ended,csv FROM trips WHERE sent=0 AND ended<=? ORDER BY started",
+                         (now - interval,)).fetchall()
+    LOG.info("Completed outings waiting for upload: %s", len(pending))
+    windows = None
+    reread = False
     for start, end, raw in pending:
         try:
             if raw is None:
