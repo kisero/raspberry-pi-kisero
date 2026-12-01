@@ -135,4 +135,5 @@ public coordinates, gateway configuration or AWS resources are needed.
 The website adds a dual-axis true wind/direction chart beside the cabin chart,
 with full-width movement and internet timelines underneath. When instruments
 are off, collection skips a sample, retries queued uploads and the chart shows
-a gap and an age warning. Previously missing wind history is not fabricated.
+a blank gap without a stale-data warning. Empty periods have a blank chart.
+Previously missing wind history is not fabricated.
