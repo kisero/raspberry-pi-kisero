@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect Kisero true wind readings every five minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=5s
+Unit=kisero-wind.service
+
+[Install]
+WantedBy=timers.target

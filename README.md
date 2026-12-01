@@ -108,3 +108,31 @@ The live SQLite queues and alarm state are under `/var/lib/kisero/`. Keep
 them during upgrades. Keep raw logs, runtime configuration, and credentials
 out of Git. For a manual Memory backfill, see the [boat automation runbook](docs/boat-automation.md).
 Run the collector tests locally with `PYTHONPATH=collector python3 -m unittest discover -s tests`.
+
+## Live wind history
+
+`kisero-wind.timer` receives eight seconds of the gateway's existing RAW TCP
+stream on `10.42.0.149:1457` every five minutes. It never writes application data
+to the gateway or changes any gateway setting. Install with
+`sudo bash scripts/install-wind-service.sh` after creating the existing private
+`/etc/kisero/sensor.env`. Optional `/etc/kisero/wind.env` overrides
+`KISERO_YACHT_HOST` and `KISERO_YACHT_RAW_PORT`.
+
+PGN 130306 supplies true wind. Prefer north-referenced wind; otherwise combine
+true boat/water-relative wind with a valid true heading (PGN 127250), applying
+magnetic variation (PGN 127258) when needed. Apparent wind and unavailable values
+are excluded. The short capture averages speed and takes a circular mean of
+direction, preserving the 359°/0° crossing. Missing heading/variation means no
+north-referenced sample is published. Each capture starts fresh.
+
+Wind samples queue durably in `/var/lib/kisero/wind.sqlite3` and upload through
+the existing authenticated `/v1/sensors` endpoint. AWS preserves immutable raw
+JSON under `raw/sensors/` and keeps the recent 31-day wind chart history in
+`windSamples`, separately from cabin `samples`. Wind uploads do not overwrite
+cabin values or update the cabin observation time. No new IAM permissions,
+public coordinates, gateway configuration or AWS resources are needed.
+
+The website adds a dual-axis true wind/direction chart beside the cabin chart,
+with full-width movement and internet timelines underneath. When instruments
+are off, collection skips a sample, retries queued uploads and the chart shows
+a gap and an age warning. Previously missing wind history is not fabricated.

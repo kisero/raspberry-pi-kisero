@@ -39,6 +39,8 @@ def authorized(headers):
 
 
 def normalize_sensor_sample(payload):
+    if payload.get("kind") == "wind":
+        return normalize_wind_sample(payload)
     observed_at = payload.get("observedAt")
     temperature = payload.get("temperatureC")
     humidity = payload.get("humidityPct")
@@ -57,6 +59,22 @@ def normalize_sensor_sample(payload):
         return None
     return {"observedAt": parsed.isoformat(timespec="seconds").replace("+00:00", "Z"),
             "temperatureC": round(temperature, 2), "humidityPct": round(humidity, 1)}
+
+
+def normalize_wind_sample(payload):
+    try:
+        stamp = datetime.fromisoformat(payload["observedAt"].replace("Z", "+00:00"))
+        speed, direction = payload["trueWindSpeedKn"], payload["trueWindDirectionDeg"]
+        if stamp.tzinfo is None or any(type(v) not in (int, float) or not math.isfinite(v) for v in (speed, direction)):
+            return None
+        if not (0 <= speed <= 250 and 0 <= direction < 360):
+            return None
+        if stamp > datetime.now(timezone.utc) + timedelta(minutes=5):
+            return None
+        return {"kind": "wind", "observedAt": stamp.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+                "trueWindSpeedKn": round(speed, 2), "trueWindDirectionDeg": round(direction, 2) % 360}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
 
 
 TRIP_FIELDS = ("id", "start", "end", "pointCount", "distanceNm", "averageSogKn", "maxSogKn")
@@ -102,11 +120,12 @@ def update_sensor_history(bucket, sample):
                 raise
             history = {"schemaVersion": 1, "samples": []}
             condition = {"IfNoneMatch": "*"}
-        samples = {row["observedAt"]: row for row in history["samples"]}
+        field = "windSamples" if sample.get("kind") == "wind" else "samples"
+        samples = {row["observedAt"]: row for row in history.get(field, [])}
         samples[sample["observedAt"]] = sample
         clock = datetime.now(timezone.utc)
         cutoff = (clock - timedelta(days=31)).isoformat(timespec="seconds").replace("+00:00", "Z")
-        history["samples"] = [samples[stamp] for stamp in sorted(samples) if stamp >= cutoff]
+        history[field] = [samples[stamp] for stamp in sorted(samples) if stamp >= cutoff]
         history["updatedAt"] = clock.isoformat(timespec="seconds").replace("+00:00", "Z")
         try:
             s3.put_object(Bucket=bucket, Key=key, Body=json.dumps(history, separators=(",", ":")).encode(),
@@ -211,7 +230,8 @@ def handler(event, context):
                 raise
         if not update_sensor_history(bucket, sample):
             return response(503, {"error": "sensor history busy; retry upload"}, origin)
-        home_snapshot.record(alarm_api.table(), "cabin", sample)
+        if sample.get("kind") != "wind":
+            home_snapshot.record(alarm_api.table(), "cabin", sample)
         return response(200, {"accepted": True, "observedAt": sample["observedAt"]}, origin)
     if method == "GET" and path == "/v1/home":
         saved = alarm_api.table().get_item(Key=home_snapshot.KEY).get("Item", {})
