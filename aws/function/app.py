@@ -5,6 +5,7 @@ import json
 import math
 import os
 import time
+import admin_api
 import alarm_api
 import home_snapshot
 from datetime import datetime, timedelta, timezone
@@ -176,6 +177,8 @@ def handler(event, context):
         return alarm_api.websocket(event, context)
     if event.get("rawPath", "").startswith("/v1/alarm") or event.get("rawPath") == "/v1/motion":
         return alarm_api.http(event, context, authorized, get_token)
+    if event.get("rawPath", "").startswith(("/v1/sail-plans/", "/v1/maintenance", "/v1/admin/")):
+        return admin_api.http(event, get_token)
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath", "")
     origin = os.environ["WEB_ORIGIN"]

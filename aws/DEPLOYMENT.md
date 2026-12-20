@@ -24,7 +24,10 @@ sam deploy --stack-name kisero-yachtdevice --region eu-north-1 \
    website's API base aligned with it. See the [Pi restore steps](../README.md#restoring-the-pi).
 3. Confirm the Pi can reach the API and its service timers are active.
    Public read endpoints include `/v1/home`, `/v1/trips`, `/v1/trips/{id}`,
-   `/v1/sensors`, `/v1/power`, `/v1/alarm`, and `/v1/alarm/boat`. Completed voyages
+   `/v1/sensors`, `/v1/power`, `/v1/sail-plans/{id}`, `/v1/alarm`, and `/v1/alarm/boat`.
+   Sail-plan writes, `/v1/maintenance` and `/v1/admin/session` require the
+   private alarm-control capability (the `alarm.html#…` link). The maintenance
+   log is stored privately at `admin/maintenance.json` in the archive bucket. Completed voyages
    include exact GPS tracks and timestamps. The live boat endpoint
    shows state and a named area when available. Check that `/v1/home`
    includes `device.receivedAt`, `cabin.observedAt`, and the trip index.
