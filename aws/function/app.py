@@ -41,6 +41,8 @@ def authorized(headers):
 def normalize_sensor_sample(payload):
     if payload.get("kind") == "wind":
         return normalize_wind_sample(payload)
+    if payload.get("kind") == "power":
+        return normalize_power_sample(payload)
     observed_at = payload.get("observedAt")
     temperature = payload.get("temperatureC")
     humidity = payload.get("humidityPct")
@@ -77,6 +79,36 @@ def normalize_wind_sample(payload):
         return None
 
 
+def normalize_power_sample(payload):
+    """Accept readings from the solar charger, the shore charger, or both."""
+    limits = {"solarBatteryV": (-328, 328), "solarCurrentA": (-3277, 3277), "solarYieldTodayWh": (0, 655350),
+              "solarPowerW": (0, 65535), "solarError": (0, 255),
+              "shoreBatteryV": (0, 82), "shoreCurrentA": (0, 205), "shoreError": (0, 255)}
+    try:
+        stamp = datetime.fromisoformat(payload["observedAt"].replace("Z", "+00:00"))
+        if stamp.tzinfo is None or stamp > datetime.now(timezone.utc) + timedelta(minutes=5):
+            return None
+        readings = {}
+        for name, (low, high) in limits.items():
+            if name in payload:
+                value = payload[name]
+                if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+                    return None
+                readings[name] = round(value, 2)
+        if not readings:
+            return None
+        for name in ("solarState", "shoreState"):
+            if name in payload:
+                state = payload[name]
+                if not isinstance(state, str) or not 0 < len(state) <= 24 or not state.replace("-", "").isalnum():
+                    return None
+                readings[name] = state
+        return {"kind": "power", "observedAt": stamp.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+                **readings}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
 TRIP_FIELDS = ("id", "start", "end", "pointCount", "distanceNm", "averageSogKn", "maxSogKn")
 READING_FIELDS = {"TWS", "AWS", "TWA", "AWA", "TWD", "Depth", "Heading", "Rudder", "STW", "WaterTemperature"}
 
@@ -109,7 +141,8 @@ def update_trip_index(bucket, summaries):
 
 
 def update_sensor_history(bucket, sample):
-    key = "published/sensors/history.json"
+    # Power has its own file so the cabin and wind charts do not download it.
+    key = "published/sensors/power.json" if sample.get("kind") == "power" else "published/sensors/history.json"
     for attempt in range(5):
         try:
             history_object = s3.get_object(Bucket=bucket, Key=key)
@@ -230,7 +263,7 @@ def handler(event, context):
                 raise
         if not update_sensor_history(bucket, sample):
             return response(503, {"error": "sensor history busy; retry upload"}, origin)
-        if sample.get("kind") != "wind":
+        if "kind" not in sample:
             home_snapshot.record(alarm_api.table(), "cabin", sample)
         return response(200, {"accepted": True, "observedAt": sample["observedAt"]}, origin)
     if method == "GET" and path == "/v1/home":
@@ -254,9 +287,10 @@ def handler(event, context):
                 return response(200, {"schemaVersion": 1, "trips": []}, origin)
             raise
         return response(200, json.loads(obj["Body"].read()), origin)
-    if method == "GET" and path == "/v1/sensors":
+    if method == "GET" and path in ("/v1/sensors", "/v1/power"):
+        name = "power" if path == "/v1/power" else "history"
         try:
-            obj = s3.get_object(Bucket=bucket, Key="published/sensors/history.json")
+            obj = s3.get_object(Bucket=bucket, Key=f"published/sensors/{name}.json")
         except ClientError as error:
             if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
                 return response(200, {"schemaVersion": 1, "samples": []}, origin)

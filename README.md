@@ -137,3 +137,28 @@ with full-width movement and internet timelines underneath. When instruments
 are off, collection skips a sample, retries queued uploads and the chart shows
 a blank gap without a stale-data warning. Empty periods have a blank chart.
 Previously missing wind history is not fabricated.
+
+## Solar and shore power
+
+`kisero-victron.timer` listens for 15 seconds every five minutes to the Bluetooth
+Instant Readout broadcasts of the SmartSolar charger and the Blue Smart IP65
+shore charger. It never pairs with or connects to either device. Neither one
+broadcasts battery state of charge; that needs a battery monitor.
+
+1. In VictronConnect, enable Instant readout on each device's Product info page.
+   The IP65 charger needs firmware 3.61 or later.
+2. Deploy the [AWS stack](aws/DEPLOYMENT.md) before installing on the Pi. An older
+   API rejects power samples, which then wait in the local queue.
+3. On the Pi, turn Bluetooth on and install the packages with
+   `sudo rfkill unblock bluetooth` and
+   `sudo apt install python3-bleak python3-cryptography`.
+4. Create `/etc/kisero/victron.env` from
+   [victron.env.example](config/victron.env.example), owned by root with mode 0600.
+   Keep the keys out of Git. A key changes when the Bluetooth PIN changes.
+5. Run `sudo bash scripts/install-victron-service.sh`.
+
+A device that is not heard is left out of the sample. Samples queue in
+`/var/lib/kisero/victron.sqlite3` and upload through `/v1/sensors`. AWS archives
+each one under `raw/sensors/` and publishes the last 31 days at the public
+`/v1/power` endpoint, separately from the cabin and wind history. The website
+does not show this data yet.

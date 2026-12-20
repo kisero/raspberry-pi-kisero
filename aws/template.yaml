@@ -79,7 +79,7 @@ Resources:
               Resource: !GetAtt ArchiveBucket.Arn
               Condition:
                 StringLike:
-                  s3:prefix: [published/index.json, published/trips/*, published/sensors/history.json]
+                  s3:prefix: [published/index.json, published/trips/*, published/sensors/history.json, published/sensors/power.json]
             - Effect: Allow
               Action: kms:Decrypt
               Resource: '*'
@@ -180,6 +180,12 @@ Resources:
           Properties:
             ApiId: !Ref BoatApi
             Path: /v1/sensors
+            Method: GET
+        PowerHistory:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoatApi
+            Path: /v1/power
             Method: GET
   AlarmTable:
     Type: AWS::DynamoDB::Table

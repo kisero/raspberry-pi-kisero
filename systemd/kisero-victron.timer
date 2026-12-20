@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect Kisero Victron readings every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=5s
+Unit=kisero-victron.service
+
+[Install]
+WantedBy=timers.target
