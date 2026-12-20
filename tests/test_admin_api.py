@@ -37,7 +37,9 @@ def error(status):
 
 class Store:
     def __init__(self):
-        self.files = {"published/trips/GPS_20261202T133618.json": b"{}"}
+        self.files = {"published/trips/GPS_20261202T133618.json": b"{}",
+                      "published/index.json": json.dumps({"schemaVersion": 1, "trips": [
+                          {"id": "GPS_20261202T133618", "start": "2026-12-02T13:36:18"}, {"id": "GPS_20261201T113315", "start": "2026-12-01T11:33:15"}]}).encode()}
         self.version = 0
 
     def get_object(self, Bucket, Key):
@@ -87,6 +89,26 @@ class AdminApiTests(unittest.TestCase):
         self.assertEqual([c["time"] for c in saved["changes"]], ["2026-12-02T13:36:30", "2026-12-02T13:58:00"])
         status, read = call("GET", "/v1/sail-plans/GPS_20261202T133618", auth=False)
         self.assertEqual((status, read["changes"]), (200, saved["changes"]))
+
+    def test_saving_a_real_plan_flags_the_trip_in_the_index(self):
+        index = lambda: {t["id"]: t.get("sailPlan") for t in json.loads(self.store.files["published/index.json"])["trips"]}
+        call("POST", "/v1/sail-plans/GPS_20261202T133618", {**PLAN, "example": True})
+        self.assertEqual(index(), {"GPS_20261202T133618": False, "GPS_20261201T113315": None})
+        call("POST", "/v1/sail-plans/GPS_20261202T133618", PLAN)
+        self.assertEqual(index()["GPS_20261202T133618"], True)
+        call("POST", "/v1/sail-plans/GPS_20261202T133618", {**PLAN, "changes": []})
+        self.assertEqual(index()["GPS_20261202T133618"], False)
+
+    def test_trip_upload_keeps_the_sail_plan_flag(self):
+        import ast, time
+        source = ast.parse((Path(__file__).resolve().parents[1] / "aws/function/app.py").read_text())
+        fn = [n for n in source.body if isinstance(n, ast.FunctionDef) and n.name == "update_trip_index"]
+        ns = {"json": json, "time": time, "ClientError": ClientError, "s3": self.store}
+        exec(compile(ast.Module(body=fn, type_ignores=[]), "app.py", "exec"), ns)
+        call("POST", "/v1/sail-plans/GPS_20261202T133618", PLAN)
+        self.assertTrue(ns["update_trip_index"]("b", [{"id": "GPS_20261202T133618", "start": "2026-12-02T13:36:18", "end": "x"}]))
+        trip = json.loads(self.store.files["published/index.json"])["trips"]
+        self.assertEqual({t["id"]: t.get("sailPlan") for t in trip}["GPS_20261202T133618"], True)
 
     def test_sail_plan_write_needs_capability_valid_trip_and_values(self):
         self.assertEqual(call("POST", "/v1/sail-plans/GPS_20261202T133618", PLAN, auth=False)[0], 401)
