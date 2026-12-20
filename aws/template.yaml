@@ -74,12 +74,13 @@ Resources:
               Resource:
                 - !Sub ${ArchiveBucket.Arn}/raw/*
                 - !Sub ${ArchiveBucket.Arn}/published/*
+                - !Sub ${ArchiveBucket.Arn}/admin/*
             - Effect: Allow
               Action: s3:ListBucket
               Resource: !GetAtt ArchiveBucket.Arn
               Condition:
                 StringLike:
-                  s3:prefix: [published/index.json, published/trips/*, published/sensors/history.json, published/sensors/power.json]
+                  s3:prefix: [published/index.json, published/trips/*, published/sensors/history.json, published/sensors/power.json, published/sail-plans/*, admin/*]
             - Effect: Allow
               Action: kms:Decrypt
               Resource: '*'
@@ -187,6 +188,36 @@ Resources:
             ApiId: !Ref BoatApi
             Path: /v1/power
             Method: GET
+        SailPlanRead:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoatApi
+            Path: /v1/sail-plans/{id}
+            Method: GET
+        SailPlanWrite:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoatApi
+            Path: /v1/sail-plans/{id}
+            Method: POST
+        AdminSession:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoatApi
+            Path: /v1/admin/session
+            Method: GET
+        MaintenanceRead:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoatApi
+            Path: /v1/maintenance
+            Method: GET
+        MaintenanceWrite:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoatApi
+            Path: /v1/maintenance
+            Method: POST
   AlarmTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
