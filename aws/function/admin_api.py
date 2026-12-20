@@ -158,6 +158,32 @@ def update_maintenance(bucket, change):
     return None
 
 
+def flag_trip(bucket, trip_id, has_plan):
+    """Mark the trip in the public index so the home page can pick the right view
+    without one request per trip. Best effort: the plan itself is already saved."""
+    key = "published/index.json"
+    for attempt in range(5):
+        index, etag = read_json(bucket, key)
+        if not index:
+            return False
+        for trip in index.get("trips", []):
+            if trip.get("id") == trip_id:
+                if trip.get("sailPlan") is has_plan:
+                    return True
+                trip["sailPlan"] = has_plan
+                break
+        else:
+            return False
+        try:
+            write_json(bucket, key, index, etag)
+            return True
+        except ClientError as error:
+            if error.response["ResponseMetadata"]["HTTPStatusCode"] not in (409, 412):
+                raise
+            time.sleep(0.05 * (attempt + 1))
+    return False
+
+
 def http(event, get_token):
     method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
     path = event.get("rawPath", "")
@@ -191,6 +217,7 @@ def http(event, get_token):
         plan["updatedAt"] = now()
         s3.put_object(Bucket=bucket, Key=key, Body=json.dumps(plan, separators=(",", ":")).encode(),
                       ContentType="application/json", ServerSideEncryption="AES256")
+        flag_trip(bucket, trip_id, bool(plan["changes"]) and not plan.get("example"))
         return reply(200, plan)
 
     if not capability_ok(headers, get_token):

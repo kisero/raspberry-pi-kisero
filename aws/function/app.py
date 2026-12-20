@@ -128,7 +128,10 @@ def update_trip_index(bucket, summaries):
             index = {"schemaVersion": 1, "trips": []}
             condition = {"IfNoneMatch": "*"}
         trips = {trip["id"]: trip for trip in index["trips"]}
-        trips.update((trip["id"], trip) for trip in summaries)
+        for trip in summaries:
+            # Keep the sail-plan flag that admin_api sets; re-uploads only refresh the summary.
+            flag = trips.get(trip["id"], {}).get("sailPlan")
+            trips[trip["id"]] = {**trip, **({"sailPlan": flag} if flag is not None else {})}
         index["trips"] = sorted(trips.values(), key=lambda trip: (trip["start"], trip["id"]), reverse=True)
         try:
             s3.put_object(Bucket=bucket, Key=key, Body=json.dumps(index).encode(),
